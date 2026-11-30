@@ -8,7 +8,7 @@ import { subscribeToPush, pushSupported } from '@/lib/push'
 import { playNotifySound } from '@/lib/sound'
 
 type Toast = { id: string; title: string; body: string; link?: string }
-type NewNotif = { id?: string; title?: string; body?: string | null; link?: string | null }
+type NewNotif = { id?: string; title?: string; body?: string | null; link?: string | null; is_read?: boolean }
 
 export default function NotifPopup() {
   const { profile } = useAuth()
@@ -42,6 +42,47 @@ export default function NotifPopup() {
 
   useEffect(() => {
     if (!profile?.id) return
+    const userId = profile.id
+    let active = true
+    // new Notification 알림은 SW getNotifications에 없을 수 있어 별도 보관한다.
+    const pageNotifications = new Map<string, Notification>()
+    async function closeNotification(id: string) {
+      pageNotifications.get(id)?.close()
+      pageNotifications.delete(id)
+      if (!('serviceWorker' in navigator)) return
+      try {
+        const registration = await navigator.serviceWorker.ready
+        if (!active) return
+        const notifications = await registration.getNotifications({ tag: 'n-' + id })
+        notifications.forEach(notification => notification.close())
+      } catch { /* 지원하지 않는 브라우저에서는 무시 */ }
+    }
+    async function closeReadNotifications() {
+      if (!('serviceWorker' in navigator)) return
+      try {
+        const registration = await navigator.serviceWorker.ready
+        if (!active) return
+        const notifications = [...await registration.getNotifications(), ...pageNotifications.values()]
+        const ids = [...new Set(notifications.map(n => n.data?.nid).filter((id): id is string => typeof id === 'string'))]
+        for (let i = 0; i < ids.length; i += 50) {
+          const batch = ids.slice(i, i + 50)
+          const { data, error } = await supabase.from('notifications').select('id, is_read')
+            .eq('user_id', userId).in('id', batch)
+          if (!active) return
+          if (error || !data) continue // 조회 실패를 삭제된 알림으로 판단하지 않는다.
+          const unread = new Set(data.filter(n => !n.is_read).map(n => n.id))
+          const readIds = new Set(batch.filter(id => !unread.has(id)))
+          notifications.filter(n => readIds.has(n.data?.nid)).forEach(n => n.close())
+          readIds.forEach(id => pageNotifications.delete(id))
+          setToasts(t => t.filter(n => !readIds.has(n.id)))
+        }
+      } catch { /* 오프라인 등 조회 실패 시 유지 */ }
+    }
+    function onVisibilityChange() {
+      if (document.visibilityState === 'visible') void closeReadNotifications()
+    }
+    void closeReadNotifications()
+    document.addEventListener('visibilitychange', onVisibilityChange)
     const ch = supabase.channel('notif-popup-' + profile.id)
       .on('postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${profile.id}` },
@@ -55,7 +96,9 @@ export default function NotifPopup() {
           // 1) OS 알림 팝업 (허용된 경우 — 백그라운드에서도 표시)
           try {
             if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-              const notif = new Notification(title, { body, icon: '/icons/icon-192.png', tag: id })
+              const notif = new Notification(title, { body, icon: '/icons/icon-192.png', tag: 'n-' + id, data: { nid: n.id, link } })
+              pageNotifications.get(id)?.close()
+              pageNotifications.set(id, notif)
               notif.onclick = () => { window.focus(); if (link) router.push(link); notif.close() }
             }
           } catch { /* 무시 */ }
@@ -63,8 +106,24 @@ export default function NotifPopup() {
           setToasts(t => [...t.filter(x => x.id !== id), { id, title, body, link }])
           setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), 6000)
         })
-      .subscribe()
-    return () => { supabase.removeChannel(ch) }
+      .on('postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}` },
+        (payload) => {
+          const n = payload.new as NewNotif
+          if (!n.id || n.is_read !== true) return
+          void closeNotification(n.id)
+          setToasts(t => t.filter(toast => toast.id !== n.id))
+        })
+      .subscribe(status => {
+        // 재연결 중 놓친 UPDATE도 보완한다.
+        if (status === 'SUBSCRIBED') void closeReadNotifications()
+      })
+    return () => {
+      active = false
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      pageNotifications.forEach(notification => notification.close())
+      supabase.removeChannel(ch)
+    }
   }, [profile?.id, router])
 
   if (toasts.length === 0 && !needEnable) return null

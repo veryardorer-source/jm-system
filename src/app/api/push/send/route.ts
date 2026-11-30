@@ -101,19 +101,25 @@ export async function POST(req: NextRequest) {
   const safeTitle = (title || 'JM 관리 시스템').slice(0, 120)
   const safeBody = (body || '').slice(0, 300)
   const safeLink = link || '/'
-  await admin.from('notifications').insert(
+  const { data: notifications, error: notificationError } = await admin.from('notifications').insert(
     recipients.map(uid => ({ user_id: uid, type: notifType || 'chat', title: safeTitle, body: safeBody || null, link: safeLink }))
-  )
+  ).select('id, user_id')
+  // 저장 실패해도 푸시는 보낸다(이 경우 nid 없이 → 읽음 확인 없이 표시).
+  if (notificationError) console.error('notifications insert 실패', notificationError.message)
+  const notificationIds = new Map((notifications || []).map(n => [n.user_id, n.id]))
 
   // 5) 웹푸시 (설정돼 있을 때만)
   let sent = 0
   if (ensureVapid()) {
     const { data: subs } = await admin.from('push_subscriptions').select('*').in('user_id', recipients)
     if (subs && subs.length) {
-      const payload = JSON.stringify({ title: safeTitle, body: safeBody, link: safeLink })
       await Promise.all(subs.map(async (s) => {
+        const nid = notificationIds.get(s.user_id)
+        const payload = JSON.stringify(nid
+          ? { title: safeTitle, body: safeBody, link: safeLink, nid, tag: 'n-' + nid }
+          : { title: safeTitle, body: safeBody, link: safeLink })
         try {
-          await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload)
+          await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload, { TTL: 86400 })
           sent++
         } catch (e: unknown) {
           const code = (e as { statusCode?: number })?.statusCode

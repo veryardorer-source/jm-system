@@ -1,12 +1,18 @@
 // JM관리 서비스워커 — Web Share Target(공유) + Web Push(알림) 처리.
-// v9 (2026-09-28): 서버가 보낸 opaque redirect를 브라우저에 그대로 전달한다.
+// v10 (2026-11-30): 기기 간 읽음 상태 확인 및 OS 알림 정리.
 
-const SW_VERSION = 'v9-2026-09-28'
+const SW_VERSION = 'v10-2026-11-30'
 
 // 페이지가 '지금 동작 중인 서비스워커 버전'을 물어볼 수 있게 (진단용)
 self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'version' && event.ports && event.ports[0]) {
     event.ports[0].postMessage({ version: SW_VERSION })
+  }
+  if (event.data && event.data.type === 'close-notifs' && Array.isArray(event.data.nids)) {
+    event.waitUntil(Promise.all(event.data.nids.filter(nid => typeof nid === 'string').map(async (nid) => {
+      const notifications = await self.registration.getNotifications({ tag: 'n-' + nid })
+      notifications.forEach(notification => notification.close())
+    })))
   }
 })
 
@@ -22,16 +28,53 @@ self.addEventListener('push', (event) => {
     body: data.body || '',
     icon: '/icons/icon-192.png',
     badge: '/icons/icon-192.png',
-    tag: data.tag || undefined,
-    data: { link: data.link || '/' },
+    tag: data.nid ? 'n-' + data.nid : data.tag || undefined,
+    data: { link: data.link || '/', nid: data.nid },
   }
-  event.waitUntil(self.registration.showNotification(title, options))
+  event.waitUntil((async () => {
+    let alreadyRead = false
+    if (data.nid) {
+      const controller = new AbortController()
+      const timeout = setTimeout(() => controller.abort(), 4000)
+      try {
+        const response = await fetch('/api/push/unread?ids=' + encodeURIComponent(data.nid), {
+          credentials: 'same-origin', cache: 'no-store', signal: controller.signal,
+        })
+        if (response.ok) {
+          const result = await response.json()
+          if (Array.isArray(result.unread)) alreadyRead = !result.unread.includes(data.nid)
+        }
+      } catch { /* 조회 실패/시간 초과 시 정상 표시 */ }
+      finally { clearTimeout(timeout) }
+    }
+    // userVisibleOnly 조건을 위해 표시한 뒤 읽은 알림은 즉시 닫는다.
+    await self.registration.showNotification(title, alreadyRead ? { ...options, silent: true } : options)
+    if (alreadyRead) {
+      const notifications = await self.registration.getNotifications({ tag: options.tag })
+      notifications.forEach(notification => notification.close())
+    }
+  })())
 })
 
 // 알림 클릭 → 앱 열기/포커스 + 해당 화면 이동
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
   const link = (event.notification.data && event.notification.data.link) || '/'
+  const nid = event.notification.data && event.notification.data.nid
+  if (nid) {
+    // 이동과 병렬 실행: 읽음 요청이 느려도 화면 열기를 기다리게 하지 않는다.
+    event.waitUntil((async () => {
+      const controller = new AbortController()
+      const timeout = setTimeout(() => controller.abort(), 4000)
+      try {
+        await fetch('/api/push/read', {
+          method: 'POST', credentials: 'same-origin', signal: controller.signal,
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: [nid] }),
+        })
+      } catch { /* 읽음 저장은 최선 노력 */ }
+      finally { clearTimeout(timeout) }
+    })())
+  }
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {
