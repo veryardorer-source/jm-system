@@ -1,10 +1,11 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { usePathname, useSearchParams, useRouter } from 'next/navigation'
 import { useAuth } from '@/lib/auth-context'
 import { supabase } from '@/lib/supabase'
 import { subscribeToPush, pushSupported } from '@/lib/push'
+import { markNotificationsRead } from '@/lib/notification-read'
 import { playNotifySound } from '@/lib/sound'
 
 type Toast = { id: string; title: string; body: string; link?: string }
@@ -13,12 +14,39 @@ type NewNotif = { id?: string; title?: string; body?: string | null; link?: stri
 export default function NotifPopup() {
   const { profile } = useAuth()
   const router = useRouter()
+  const pathname = usePathname()
+  const search = useSearchParams().toString()
   const [toasts, setToasts] = useState<Toast[]>([])
   const [needEnable, setNeedEnable] = useState(false)
 
   // 알림 권한/푸시 구독 상태 확인 (앱 꺼져 있어도 OS 알림 오게)
   // 상태 갱신은 마이크로태스크로 미뤄 effect 안 동기 상태 변경을 피한다
   const uid = profile?.id
+  useEffect(() => {
+    if (!uid || pathname === '/notifications') return
+    let active = true
+    async function readOpenedPost() {
+      // 링크의 한글 인코딩이 섞여 있어(예: ?tab=자료&cat=%EC..) 문자열 비교 대신
+      // 경로가 같고 알림 링크의 조건이 모두 현재 주소에 들어 있으면 확인한 것으로 본다.
+      const { data, error } = await supabase.from('notifications').select('id, link')
+        .eq('user_id', uid!).eq('is_read', false).like('link', pathname + '%').limit(100)
+      if (!active || error || !data?.length) return
+      const current = new URLSearchParams(search)
+      const ids = data.filter(n => {
+        try {
+          const u = new URL(n.link || '', window.location.origin)
+          if (u.pathname !== pathname) return false
+          for (const [k, v] of u.searchParams) if (current.get(k) !== v) return false
+          return true
+        } catch { return false }
+      }).map(n => n.id)
+      if (!ids.length) return
+      await markNotificationsRead(uid!, { ids })
+    }
+    void readOpenedPost()
+    return () => { active = false }
+  }, [uid, pathname, search])
+
   useEffect(() => {
     if (!uid || !pushSupported()) return
     let on = true
@@ -99,7 +127,7 @@ export default function NotifPopup() {
               const notif = new Notification(title, { body, icon: '/icons/icon-192.png', tag: 'n-' + id, data: { nid: n.id, link } })
               pageNotifications.get(id)?.close()
               pageNotifications.set(id, notif)
-              notif.onclick = () => { window.focus(); if (link) router.push(link); notif.close() }
+              notif.onclick = () => { if (n.id) void markNotificationsRead(userId, { ids: [n.id] }); window.focus(); if (link) router.push(link); notif.close() }
             }
           } catch { /* 무시 */ }
           // 2) 앱 내 토스트 팝업 (앱을 보고 있을 때)
@@ -139,7 +167,7 @@ export default function NotifPopup() {
       )}
       {toasts.map(t => (
         <button key={t.id}
-          onClick={() => { if (t.link) router.push(t.link); setToasts(x => x.filter(y => y.id !== t.id)) }}
+          onClick={() => { if (uid) void markNotificationsRead(uid, { ids: [t.id] }); if (t.link) router.push(t.link); setToasts(x => x.filter(y => y.id !== t.id)) }}
           className="text-left bg-white border border-gray-200 shadow-lg rounded-xl px-4 py-3 hover:bg-gray-50 transition-colors">
           <div className="flex items-start gap-2">
             <span className="text-lg leading-none">🔔</span>

@@ -4,6 +4,7 @@ import { useEffect, useState, useRef, useCallback } from 'react'
 import Image from 'next/image'
 import { useSearchParams } from 'next/navigation'
 import Sidebar from '@/components/Sidebar'
+import { markNotificationsRead } from '@/lib/notification-read'
 import { supabase } from '@/lib/supabase'
 import { useAuth, canEdit } from '@/lib/auth-context'
 import { notifyDM, notifyRoom, notifyMention } from '@/lib/notify'
@@ -220,8 +221,7 @@ export default function ChatPage() {
     supabase.from('profiles').select('id, name').neq('id', me).then(({ data }) => setPeople(data || []))
     Promise.resolve().then(loadRooms) // 로더는 마이크로태스크로 — effect 안 동기 상태 변경 회피
     // 채팅 화면을 열면 안 읽은 채팅 알림을 읽음 처리 (사이드바 채팅 배지 사라짐)
-    supabase.from('notifications').update({ is_read: true })
-      .eq('user_id', me).eq('type', 'chat').eq('is_read', false).then(() => {})
+    void markNotificationsRead(me, { all: true, type: 'chat' })
   }, [me, loadRooms])
 
   // 안읽음 초기 계산 (페이지 진입/방 목록 로드 시): 마지막 읽은 시각 이후 받은 메시지 수

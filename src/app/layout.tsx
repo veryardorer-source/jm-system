@@ -1,4 +1,5 @@
 ﻿import type { Metadata, Viewport } from "next";
+import { Suspense } from "react";
 import "./globals.css";
 import { AuthProvider } from "@/lib/auth-context";
 import SWRegister from "@/components/SWRegister";
@@ -40,7 +41,7 @@ export default function RootLayout({
         <SWRegister />
         <AuthProvider>
           <AuthGate>
-            <NotifPopup />
+            <Suspense fallback={null}><NotifPopup /></Suspense>
             <Toaster />
             {children}
           </AuthGate>

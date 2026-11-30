@@ -113,6 +113,35 @@ export default function ProjectDetail() {
   const [lightbox, setLightbox] = useState<string | null>(null)
 
   const [collapsedCats, setCollapsedCats] = useState<Record<string, boolean>>({})
+  const linkedCat = searchParams.get('cat') || ''
+  const catLinkKey = linkedCat ? id + ':' + linkedCat : ''
+  const [handledCat, setHandledCat] = useState('')
+  const scrolledCat = useRef('')
+  // 탭 링크와 같은 렌더 중 보정: 새 cat 값에 한 번만 펼친다.
+  if (handledCat !== catLinkKey) {
+    setHandledCat(catLinkKey)
+    if (linkedCat) {
+      setTab('자료')
+      setCollapsedCats(prev => ({
+        ...prev, [linkedCat]: false,
+        ...(['공사전사진', '시공전사진'].includes(linkedCat)
+          ? { 공사전사진: false, 시공전사진: false } : {}),
+      }))
+    }
+  }
+  useEffect(() => {
+    if (!catLinkKey) { scrolledCat.current = ''; return }
+    if (loading || project?.id !== id || tab !== '자료' || scrolledCat.current === catLinkKey) return
+    const frame = requestAnimationFrame(() => {
+      const alias = linkedCat === '시공전사진' ? '공사전사진' : linkedCat === '공사전사진' ? '시공전사진' : linkedCat
+      const element = document.getElementById('cat-' + linkedCat) || document.getElementById('cat-' + alias)
+      if (!element) return
+      element.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      scrolledCat.current = catLinkKey
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [catLinkKey, linkedCat, id, loading, project?.id, tab, files])
+
   const [collapsedZones, setCollapsedZones] = useState<Record<string, boolean>>({})
   const [photoPages, setPhotoPages] = useState<Record<string, number>>({}) // 사진 30장씩 나눠 보기 — 분류(또는 구역)별 현재 페이지
   const [photoGroup, setPhotoGroup] = useState<'date' | 'zone'>('date') // 사진 정렬: 날짜별/구역별
@@ -225,7 +254,7 @@ export default function ProjectDetail() {
         uploaded_by: profile?.name || '',
       }])
       if (error) { toast('저장 실패: ' + error.message); return }
-      notifyOthers(profile?.id, { type: 'file', title: `${project?.name || '현장'} · 새 구매링크`, body: fileForm.linkTitle.trim() || '구매링크가 추가되었습니다', link: `/projects/${id}?tab=자료` })
+      notifyOthers(profile?.id, { type: 'file', title: `${project?.name || '현장'} · 새 구매링크`, body: fileForm.linkTitle.trim() || '구매링크가 추가되었습니다', link: `/projects/${id}?tab=자료&cat=${encodeURIComponent('구매링크')}` })
       setFileForm({ category: '구매링크', memo: '', linkUrl: '', linkTitle: '' })
       setShowFileForm(false)
       fetchAll()
@@ -242,7 +271,7 @@ export default function ProjectDetail() {
         category: cat, memo: text, uploaded_by: profile?.name || '',
       }])
       if (error) { toast('저장 실패: ' + error.message); return }
-      notifyOthers(profile?.id, { type: 'file', title: `${project?.name || '현장'} · ${cat} 등록`, body: title, link: `/projects/${id}?tab=자료` })
+      notifyOthers(profile?.id, { type: 'file', title: `${project?.name || '현장'} · ${cat} 등록`, body: title, link: `/projects/${id}?tab=자료&cat=${encodeURIComponent(cat)}` })
       setFileForm({ category: '공사전사진', memo: '', linkUrl: '', linkTitle: '' })
       setShowFileForm(false)
       fetchAll()
@@ -392,7 +421,7 @@ export default function ProjectDetail() {
     if (skipped.length > 0) toast(`이미 올라간 것과 같은 사진 ${skipped.length}장은 건너뛰었어요`)
     if (uploaded > 0) {
       toast(`${uploaded}개 올렸어요`)
-      notifyOthers(profile?.id, { type: 'file', title: `${project?.name || '현장'} · 새 자료 ${uploaded}건`, body: `${category} 자료가 업로드되었습니다`, link: `/projects/${id}?tab=자료` })
+      notifyOthers(profile?.id, { type: 'file', title: `${project?.name || '현장'} · 새 자료 ${uploaded}건`, body: `${category} 자료가 업로드되었습니다`, link: `/projects/${id}?tab=자료&cat=${encodeURIComponent(category)}` })
     }
     setUploading(false)
     setUploadProgress(0)
@@ -652,7 +681,7 @@ export default function ProjectDetail() {
         type: 'file',
         title: `${project?.name || '현장'} · 자료 교체 · ${payload.file_name}`,
         body: `${payload.category} 파일이 새 버전으로 바뀌었어요`,
-        link: `/projects/${id}?tab=자료`,
+        link: `/projects/${id}?tab=자료&cat=${encodeURIComponent(editFileForm.category.trim() || '기타')}`,
       })
     }
     setEditFile(null)
@@ -1414,7 +1443,7 @@ export default function ProjectDetail() {
                     const isCollapsed = collapsedCats[cat] !== false
                     const allSelected = catFiles.every(f => selectedFileIds.has(f.id))
                     return (
-                      <div key={cat} className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+                      <div key={cat} id={'cat-' + cat} className="bg-white rounded-xl border border-gray-200 overflow-hidden scroll-mt-24">
                         {/* 카테고리 헤더 토글 */}
                         <div className="flex items-center justify-between px-4 py-3 hover:bg-gray-50">
                           <button onClick={() => setCollapsedCats(prev => ({ ...prev, [cat]: !isCollapsed }))}

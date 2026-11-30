@@ -1,3 +1,3 @@
-export { POST } from '../unread/route'
+export { markPushRead as POST } from '@/lib/push-read'
 
 export const runtime = 'nodejs'

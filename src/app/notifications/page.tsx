@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { toast } from '@/components/Toaster'
 import { useRouter } from 'next/navigation'
 import Sidebar from '@/components/Sidebar'
+import { markNotificationsRead } from '@/lib/notification-read'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/lib/auth-context'
 import { subscribeToPush, unsubscribeFromPush, isPushSubscribed, pushSupported } from '@/lib/push'
@@ -74,7 +75,7 @@ export default function NotificationsPage() {
       setLoading(false)
       // 본 알림은 읽음 처리
       const unreadIds = (data || []).filter(n => !n.is_read).map(n => n.id)
-      if (unreadIds.length) await supabase.from('notifications').update({ is_read: true }).in('id', unreadIds)
+      if (unreadIds.length) await markNotificationsRead(myId!, { ids: unreadIds })
     }
     load()
     return () => { active = false }

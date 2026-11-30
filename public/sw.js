@@ -1,7 +1,7 @@
 // JM관리 서비스워커 — Web Share Target(공유) + Web Push(알림) 처리.
-// v10 (2026-11-30): 기기 간 읽음 상태 확인 및 OS 알림 정리.
+// v11 (2026-11-30): 앱이 닫힌 기기도 닫기 푸시로 OS 알림 정리.
 
-const SW_VERSION = 'v10-2026-11-30'
+const SW_VERSION = 'v11-2026-11-30'
 
 // 페이지가 '지금 동작 중인 서비스워커 버전'을 물어볼 수 있게 (진단용)
 self.addEventListener('message', (event) => {
@@ -23,6 +23,14 @@ self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim(
 self.addEventListener('push', (event) => {
   let data = {}
   try { data = event.data ? event.data.json() : {} } catch { data = {} }
+  if (data.type === 'close' && Array.isArray(data.nids)) {
+    event.waitUntil((async () => {
+      const tags = new Set(data.nids.map(nid => 'n-' + nid))
+      const notifications = await self.registration.getNotifications()
+      notifications.filter(notification => tags.has(notification.tag)).forEach(notification => notification.close())
+    })())
+    return
+  }
   const title = data.title || 'JM 관리 시스템'
   const options = {
     body: data.body || '',
