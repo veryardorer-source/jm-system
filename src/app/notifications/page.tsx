@@ -5,6 +5,7 @@ import { toast } from '@/components/Toaster'
 import { useRouter } from 'next/navigation'
 import Sidebar from '@/components/Sidebar'
 import { markNotificationsRead } from '@/lib/notification-read'
+import { resolveNotifLink } from '@/lib/notif-link'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/lib/auth-context'
 import { subscribeToPush, unsubscribeFromPush, isPushSubscribed, pushSupported } from '@/lib/push'
@@ -89,7 +90,7 @@ export default function NotificationsPage() {
   function openNotif(n: AppNotification) {
     supabase.from('notifications').delete().eq('id', n.id).then(() => {})
     setItems(prev => prev.filter(x => x.id !== n.id))
-    if (n.link) router.push(n.link)
+    if (n.link) router.push(resolveNotifLink(n.link, n.title, n.body))
   }
 
   async function clearAll() {

@@ -7,6 +7,7 @@ import Sidebar from '@/components/Sidebar'
 import { supabase, Project, ProjectFile, Schedule, STATUS_LIST, STATUS_COLOR } from '@/lib/supabase'
 import { useAuth, canEdit } from '@/lib/auth-context'
 import { notifyOthers, notifyDM, notifyRoom } from '@/lib/notify'
+import { CATEGORY_LIST } from '@/lib/notif-link'
 import { compressImage, makeThumbnail, hashFile, formatBytes, isCompressibleImage, mediaUploadName, toShareableBlob } from '@/lib/image'
 import { convertHeic, isHeic } from '@/lib/heic'
 import { FolderIndex, sha256Hex, uniqueByOriginal } from '@/lib/folder-dedupe'
@@ -37,7 +38,6 @@ const isImageFile = (f: ProjectFile) =>
 const SECURE_CATS = ['견적서', '계약서']
 const fileStamp = () => String(Date.now()) // 저장 파일 이름용 시각
 
-const CATEGORY_LIST = ['공사전사진', '시공사진', '마감사진', '도면', '3D', '견적서', '계약서', '미팅내용', '고객요청', '구매링크', '기타']
 
 // 원본 HEIC는 화면에서 재변환하지 않는다 (200MP 메모리 폭증 방지).
 function HeicImg({ src, alt, className, onClick, thumb, originalUrl }: {

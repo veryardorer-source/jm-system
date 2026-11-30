@@ -117,7 +117,7 @@ export async function POST(req: NextRequest) {
         const nid = notificationIds.get(s.user_id)
         const payload = JSON.stringify(nid
           ? { title: safeTitle, body: safeBody, link: safeLink, nid, tag: 'n-' + nid }
-          : { title: safeTitle, body: safeBody, link: safeLink })
+          : { title: safeTitle, body: safeBody, link: safeLink, noCheck: true })
         try {
           await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload, { TTL: 86400 })
           sent++

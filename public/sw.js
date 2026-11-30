@@ -1,7 +1,7 @@
 // JM관리 서비스워커 — Web Share Target(공유) + Web Push(알림) 처리.
-// v11 (2026-11-30): 앱이 닫힌 기기도 닫기 푸시로 OS 알림 정리.
+// v12 (2026-11-30): 구형 알림 카테고리 이동 및 nid 없는 푸시 읽음 확인.
 
-const SW_VERSION = 'v11-2026-11-30'
+const SW_VERSION = 'v12-2026-11-30'
 
 // 페이지가 '지금 동작 중인 서비스워커 버전'을 물어볼 수 있게 (진단용)
 self.addEventListener('message', (event) => {
@@ -36,21 +36,26 @@ self.addEventListener('push', (event) => {
     body: data.body || '',
     icon: '/icons/icon-192.png',
     badge: '/icons/icon-192.png',
-    tag: data.nid ? 'n-' + data.nid : data.tag || undefined,
+    tag: data.nid ? 'n-' + data.nid : data.tag || 'legacy-' + crypto.randomUUID(),
     data: { link: data.link || '/', nid: data.nid },
   }
   event.waitUntil((async () => {
     let alreadyRead = false
-    if (data.nid) {
+    // noCheck: 서버가 알림 저장에 실패해 대조할 기록이 없는 새 푸시 → 확인 없이 표시
+    if (data.type !== 'close' && !data.noCheck) {
       const controller = new AbortController()
       const timeout = setTimeout(() => controller.abort(), 4000)
       try {
-        const response = await fetch('/api/push/unread?ids=' + encodeURIComponent(data.nid), {
+        const checkUrl = data.nid
+          ? '/api/push/unread?ids=' + encodeURIComponent(data.nid)
+          : '/api/push/unread?legacy=1&title=' + encodeURIComponent(title) + '&link=' + encodeURIComponent(data.link || '/')
+        const response = await fetch(checkUrl, {
           credentials: 'same-origin', cache: 'no-store', signal: controller.signal,
         })
         if (response.ok) {
           const result = await response.json()
-          if (Array.isArray(result.unread)) alreadyRead = !result.unread.includes(data.nid)
+          if (data.nid && Array.isArray(result.unread)) alreadyRead = !result.unread.includes(data.nid)
+          else if (!data.nid && result.unread === 0) alreadyRead = true
         }
       } catch { /* 조회 실패/시간 초과 시 정상 표시 */ }
       finally { clearTimeout(timeout) }
@@ -64,10 +69,30 @@ self.addEventListener('push', (event) => {
   })())
 })
 
+const CATEGORY_LIST = ['공사전사진', '시공사진', '마감사진', '도면', '3D', '견적서', '계약서', '미팅내용', '고객요청', '구매링크', '기타']
+
+// src/lib/notif-link.ts와 동일한 구형 링크 보완(저장된 링크는 유지).
+function resolveNotifLink(link, title, body) {
+  try {
+    if (!/^\/projects\/[^/?#]+(?:[?#]|$)/.test(link)) return link
+    const url = new URL(link, 'https://notification.local')
+    if (url.searchParams.get('tab') !== '자료' || url.searchParams.has('cat')) return link
+    const cat = [...CATEGORY_LIST, '시공전사진'].find(category =>
+      (body || '').startsWith(category + ' 자료가 ') ||
+      (body || '').startsWith(category + ' 파일이 새 버전으로 ') ||
+      (title || '').endsWith(' · ' + category + ' 등록') ||
+      (category === '구매링크' && (title || '').endsWith(' · 새 구매링크')))
+    if (!cat) return link
+    const hashAt = link.indexOf('#')
+    const base = hashAt < 0 ? link : link.slice(0, hashAt)
+    return base + '&cat=' + encodeURIComponent(cat) + (hashAt < 0 ? '' : link.slice(hashAt))
+  } catch { return link }
+}
+
 // 알림 클릭 → 앱 열기/포커스 + 해당 화면 이동
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
-  const link = (event.notification.data && event.notification.data.link) || '/'
+  const link = resolveNotifLink((event.notification.data && event.notification.data.link) || '/', event.notification.title, event.notification.body)
   const nid = event.notification.data && event.notification.data.nid
   if (nid) {
     // 이동과 병렬 실행: 읽음 요청이 느려도 화면 열기를 기다리게 하지 않는다.

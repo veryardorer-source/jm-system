@@ -16,6 +16,19 @@ function parseIds(value: unknown): string[] | null {
 export async function GET(req: NextRequest) {
   const user = await getPushUser()
   if (!user) return NextResponse.json({ error: '인증 필요' }, { status: 401 })
+  if (req.nextUrl.searchParams.get('legacy') === '1') {
+    const title = req.nextUrl.searchParams.get('title')
+    const link = req.nextUrl.searchParams.get('link')
+    if (!title?.trim() || title.length > 120 || !link?.startsWith('/') || link.length > 300) {
+      return NextResponse.json({ error: 'title 또는 link 오류' }, { status: 400 })
+    }
+    const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString()
+    const { count, error } = await createAdminClient().from('notifications')
+      .select('id', { count: 'exact', head: true }).eq('user_id', user.id).eq('is_read', false)
+      .eq('title', title).eq('link', link).gte('created_at', since)
+    if (error || count === null) return NextResponse.json({ error: '알림 조회 실패' }, { status: 500 })
+    return NextResponse.json({ unread: count }, { headers: { 'Cache-Control': 'no-store' } })
+  }
   const ids = parseIds(req.nextUrl.searchParams.get('ids')?.split(','))
   if (!ids) return NextResponse.json({ error: 'UUID ids 1~50개 필요' }, { status: 400 })
   const { data, error } = await createAdminClient().from('notifications')

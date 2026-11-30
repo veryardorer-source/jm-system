@@ -6,6 +6,7 @@ import { useAuth } from '@/lib/auth-context'
 import { supabase } from '@/lib/supabase'
 import { subscribeToPush, pushSupported } from '@/lib/push'
 import { markNotificationsRead } from '@/lib/notification-read'
+import { resolveNotifLink } from '@/lib/notif-link'
 import { playNotifySound } from '@/lib/sound'
 
 type Toast = { id: string; title: string; body: string; link?: string }
@@ -104,6 +105,19 @@ export default function NotifPopup() {
           readIds.forEach(id => pageNotifications.delete(id))
           setToasts(t => t.filter(n => !readIds.has(n.id)))
         }
+        // nid 없는 구형 OS 알림: 한 번에 5건씩 조회하고 오류 시 유지한다.
+        const legacy = notifications.filter(n => !n.data?.nid)
+        for (let i = 0; i < legacy.length && active; i += 5) {
+          await Promise.all(legacy.slice(i, i + 5).map(async notification => {
+            let query = supabase.from('notifications').select('id')
+              .eq('user_id', userId).eq('title', notification.title).eq('is_read', false)
+            if (typeof notification.data?.link === 'string' && notification.data.link) {
+              query = query.eq('link', notification.data.link)
+            }
+            const { data, error } = await query.limit(1)
+            if (active && !error && data && data.length === 0) notification.close()
+          }))
+        }
       } catch { /* 오프라인 등 조회 실패 시 유지 */ }
     }
     function onVisibilityChange() {
@@ -127,7 +141,7 @@ export default function NotifPopup() {
               const notif = new Notification(title, { body, icon: '/icons/icon-192.png', tag: 'n-' + id, data: { nid: n.id, link } })
               pageNotifications.get(id)?.close()
               pageNotifications.set(id, notif)
-              notif.onclick = () => { if (n.id) void markNotificationsRead(userId, { ids: [n.id] }); window.focus(); if (link) router.push(link); notif.close() }
+              notif.onclick = () => { if (n.id) void markNotificationsRead(userId, { ids: [n.id] }); window.focus(); if (link) router.push(resolveNotifLink(link, title, body)); notif.close() }
             }
           } catch { /* 무시 */ }
           // 2) 앱 내 토스트 팝업 (앱을 보고 있을 때)
@@ -167,7 +181,7 @@ export default function NotifPopup() {
       )}
       {toasts.map(t => (
         <button key={t.id}
-          onClick={() => { if (uid) void markNotificationsRead(uid, { ids: [t.id] }); if (t.link) router.push(t.link); setToasts(x => x.filter(y => y.id !== t.id)) }}
+          onClick={() => { if (uid) void markNotificationsRead(uid, { ids: [t.id] }); if (t.link) router.push(resolveNotifLink(t.link, t.title, t.body)); setToasts(x => x.filter(y => y.id !== t.id)) }}
           className="text-left bg-white border border-gray-200 shadow-lg rounded-xl px-4 py-3 hover:bg-gray-50 transition-colors">
           <div className="flex items-start gap-2">
             <span className="text-lg leading-none">🔔</span>
