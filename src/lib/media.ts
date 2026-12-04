@@ -37,22 +37,35 @@ export async function signSecureUrls(urls: string[], seconds = 3600): Promise<Re
 // 출금 요청·영수증처럼 저장 경로가 숫자 이름인 곳에서 씀. 이름이 없으면 fallback 이름.
 export async function saveAsOriginal(url: string, name: string | null | undefined, fallback: string, mode: 'download' | 'share') {
   const want = (name || '').trim() || fallback
-  const isWebp = /\.webp$/i.test((url || '').split('?')[0])
-  if (!isWebp) { await (mode === 'share' ? shareUrl(url, want) : downloadUrl(url, want)); return }
+  // 주소 끝(.webp)만 보지 않고 받아 온 내용으로 판정 — 이름은 .jpeg인데 속은 WebP인 사진도 JPG로 바꿔 내보낸다
+  if (!isImageUrl(url) && !isImageUrl(want)) { await (mode === 'share' ? shareUrl(url, want) : downloadUrl(url, want)); return }
+  let file: File
   try {
     const blob = await fetch(url, { mode: 'cors', credentials: 'omit' }).then(r => { if (!r.ok) throw new Error(); return r.blob() })
-    const { toShareableBlob } = await import('./image')
-    const out = await toShareableBlob(blob, want.includes('.') ? want : want + '.webp')
-    const file = new File([out.blob], out.name, { type: out.blob.type || 'image/jpeg' })
-    if (mode === 'share' && typeof navigator !== 'undefined' && navigator.canShare?.({ files: [file] })) {
-      try { await navigator.share({ files: [file], title: out.name }); return } catch (e) { if (e instanceof Error && e.name === 'AbortError') return }
-    }
-    const u = URL.createObjectURL(file)
-    clickLink(u, out.name)
-    setTimeout(() => URL.revokeObjectURL(u), 4000)
+    const ext = /\.([a-z0-9]{1,5})$/i.exec((url || '').split('?')[0])?.[1] || 'jpg'
+    file = await toShareableFile(blob, /\.[a-z][a-z0-9]{0,4}$/i.test(want) ? want : `${want}.${ext}`)
   } catch {
     await downloadUrl(url, want)
+    return
   }
+  if (mode === 'share' && typeof navigator !== 'undefined' && navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: file.name }); return } catch (e) { if (e instanceof Error && e.name === 'AbortError') return }
+  }
+  saveBlob(file, file.name)
+}
+
+// 받은 내용이 WebP면 JPG로 바꾼 파일, 아니면 그대로 — 카톡·윈도우 뷰어·회계사무실 등 바깥으로 나가는 사진용
+async function toShareableFile(blob: Blob, filename: string): Promise<File> {
+  const { toShareableBlob } = await import('./image')
+  const out = await toShareableBlob(blob, filename)
+  const type = out.blob.type || (/\.jpe?g$/i.test(out.name) ? 'image/jpeg' : 'application/octet-stream')
+  return new File([out.blob], out.name, { type })
+}
+
+function saveBlob(blob: Blob, filename: string) {
+  const u = URL.createObjectURL(blob)
+  clickLink(u, filename)
+  setTimeout(() => URL.revokeObjectURL(u), 4000)
 }
 
 // 저장소 파일 삭제 — 공개(uploads)·잠금(secure) 양쪽 다 처리
@@ -119,9 +132,11 @@ export async function shareUrl(url: string, name?: string) {
       try {
         const res = await fetch(url, { mode: 'cors', credentials: 'omit' })
         const blob = await res.blob()
-        const file = new File([blob], filename, { type: blob.type || 'application/octet-stream' })
+        const file = isImageUrl(url) || isImageUrl(filename)
+          ? await toShareableFile(blob, filename)
+          : new File([blob], filename, { type: blob.type || 'application/octet-stream' })
         if (navigator.canShare && navigator.canShare({ files: [file] })) {
-          await navigator.share({ files: [file], title: filename })
+          await navigator.share({ files: [file], title: file.name })
           return
         }
       } catch (e) {
@@ -183,6 +198,22 @@ function clickLink(href: string, filename?: string) {
 export async function downloadUrl(url: string, name?: string) {
   const filename = downloadName(name, url)
   const fromStorage = /\/storage\/v1\/object\//.test(url)
+  // 사진은 내용을 받아 WebP면 JPG로 바꿔 저장 (줄여 저장한 사진이 '.jpg인데 속은 WebP'라 카톡에서 막히는 문제)
+  if (isImageUrl(url) || isImageUrl(filename)) {
+    try {
+      const res = await fetch(url, { mode: 'cors', credentials: 'omit' })
+      if (res.status === 404 || res.status === 400) {
+        const { toast } = await import('@/components/Toaster')
+        toast('이 파일은 교체되었거나 삭제된 자료예요. 화면을 새로고침해 주세요.', 'error')
+        return
+      }
+      if (res.ok) {
+        const file = await toShareableFile(await res.blob(), filename)
+        saveBlob(file, file.name)
+        return
+      }
+    } catch { /* 아래 기존 방식으로 */ }
+  }
   try {
     // 저장소 파일은 내용 전체를 받지 않고 존재만 확인(HEAD) — 큰 파일도 폰 메모리 부담 없음
     const res = await fetch(url, { method: fromStorage ? 'HEAD' : 'GET', mode: 'cors', credentials: 'omit' })

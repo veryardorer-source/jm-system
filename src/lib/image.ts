@@ -100,8 +100,18 @@ export function formatBytes(n?: number | null): string {
 
 // 공유·다운로드용 변환 — 카톡·윈도우 기본 뷰어는 WebP 호환이 떨어져 작게 보이거나 안 열린다.
 // 화면 표시는 WebP 그대로 두고(용량 이점), 밖으로 내보낼 때만 JPEG로 바꿔 준다.
+// 파일 앞부분(RIFF....WEBP)으로 실제 WebP인지 판정 — 이름·주소가 .jpg/.jpeg여도 속은 WebP인 경우가 있다
+export async function isWebpBlob(blob: Blob): Promise<boolean> {
+  if ((blob.type || '').includes('webp')) return true
+  try {
+    const b = new Uint8Array(await blob.slice(0, 12).arrayBuffer())
+    return b.length >= 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 &&
+      b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50
+  } catch { return false }
+}
+
 export async function toShareableBlob(blob: Blob, fileName: string): Promise<{ blob: Blob; name: string }> {
-  const isWebp = (blob.type || '').includes('webp') || /\.webp$/i.test(fileName)
+  const isWebp = /\.webp$/i.test(fileName) || await isWebpBlob(blob)
   if (!isWebp) return { blob, name: fileName }
   try {
     const bmp = await createImageBitmap(blob)
